@@ -148,11 +148,9 @@ func Build(options Options, buildIdentity version.BuildIdentity) (*scip.Index, R
 			documentPaths[aggregatePath] = struct{}{}
 			documentCopy.RelativePath = aggregatePath
 			documents = append(documents, documentCopy)
-			for _, symbolInfo := range documentCopy.GetSymbols() {
-				if err := recordDefinitionLocation(definitionLocations, symbolInfo.GetSymbol(), inputIndex, aggregatePath); err != nil {
-					return nil, Result{}, err
-				}
-			}
+			// Only definition occurrences prove ownership: scip-python also puts
+			// external-symbol hover info in Document.Symbols of the first
+			// referencing document, which would otherwise collide across inputs.
 			for _, occurrence := range documentCopy.GetOccurrences() {
 				if occurrence.GetSymbol() == "" || !isDefinition(occurrence) {
 					continue

@@ -144,6 +144,33 @@ func TestBuildAllowsRepeatedNonLocalDefinitionsWithinOneInputIndex(t *testing.T)
 	}
 }
 
+// scip-python stores hover information for external symbols in the
+// Document.Symbols of the first referencing document, without a definition
+// occurrence. Such entries must not count as definitions across inputs.
+func TestBuildAllowsRepeatedDocumentSymbolsWithoutDefinitionOccurrence(t *testing.T) {
+	t.Parallel()
+
+	repoRoot := filepath.Join(t.TempDir(), "repo")
+	firstIndex := singleDocumentIndex("", "main.ts", targetSymbol, "")
+	firstIndex.Documents[0].Occurrences = nil
+	secondIndex := singleDocumentIndex("", "other.ts", targetSymbol, "")
+	secondIndex.Documents[0].Occurrences = nil
+	first := writeIndex(t, firstIndex)
+	second := writeIndex(t, secondIndex)
+
+	index, result, err := Build(aggregateOptions(repoRoot, first, second, "apps/a", "apps/b"), version.BuildIdentity{})
+
+	if err != nil {
+		t.Fatalf("Build() error = %v", err)
+	}
+	if got, want := documentPaths(index), []string{"apps/a/main.ts", "apps/b/other.ts"}; !slices.Equal(got, want) {
+		t.Fatalf("document paths = %v, want %v", got, want)
+	}
+	if result.DocumentCount != 2 {
+		t.Fatalf("document count = %d, want 2", result.DocumentCount)
+	}
+}
+
 func TestBuildDropsDocumentsThatEscapeAggregateProjectRoot(t *testing.T) {
 	t.Parallel()
 
@@ -254,19 +281,6 @@ func TestBuildRejectsInvalidAggregates(t *testing.T) {
 			options: func(t *testing.T) Options {
 				first := writeIndex(t, singleDocumentIndex("", "main.ts", targetSymbol, ""))
 				second := writeIndex(t, singleDocumentIndex("", "other.ts", targetSymbol, ""))
-				return aggregateOptions(repoRoot, first, second, "apps/a", "apps/b")
-			},
-			want: "symbol collision",
-		},
-		{
-			name: "document symbol collision without definition occurrence",
-			options: func(t *testing.T) Options {
-				firstIndex := singleDocumentIndex("", "main.ts", targetSymbol, "")
-				firstIndex.Documents[0].Occurrences = nil
-				secondIndex := singleDocumentIndex("", "other.ts", targetSymbol, "")
-				secondIndex.Documents[0].Occurrences = nil
-				first := writeIndex(t, firstIndex)
-				second := writeIndex(t, secondIndex)
 				return aggregateOptions(repoRoot, first, second, "apps/a", "apps/b")
 			},
 			want: "symbol collision",
