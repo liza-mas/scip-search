@@ -102,8 +102,10 @@ func TestRunHelpUsesSharedRuntimeBeforeQueryValidation(t *testing.T) {
 		"scip-search impact --index <index-path> [--symbol <scip-symbol>]... [--name <name>]... [--one-line|--json|--markdown]",
 		"scip-search graph-export --index <index-path> [--symbol <scip-symbol>]... [--name <name>]... [--package-prefix <prefix>]... [-o <path>]",
 		"scip-search aggregate-index --project-root <path-or-file-uri>",
+		"scip-search reroot --index <input-scip-path> --project-root <abs-path-or-file-uri> --out <output-scip-path>",
 		"graph-export     Export the factual SCIP symbol graph as JSON.",
 		"aggregate-index  Build one standard SCIP index from one or more same-language input indexes.",
+		"reroot           Copy a SCIP index with a different metadata project root.",
 		"Output:",
 		"--one-line     Grep-style text output; default for all query commands.",
 		"--markdown     Multi-line Markdown text for graph and impact commands.",
@@ -126,7 +128,7 @@ func TestRunHelpUsesSharedRuntimeBeforeQueryValidation(t *testing.T) {
 		"Reads an existing SCIP index; does not generate, update, or discover indexes.",
 		"Exit codes:",
 		"2  usage error",
-		"4  aggregate validation error",
+		"4  validation error",
 		"Examples:",
 	} {
 		if !strings.Contains(stdout.String(), want) {
@@ -1262,6 +1264,141 @@ func TestRunAggregateIndexStatusMapping(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestRunRerootWritesIndexResolvedAgainstNewRoot(t *testing.T) {
+	t.Parallel()
+
+	// GIVEN a repo-root index and a worktree root
+	repoRoot := filepath.Join(t.TempDir(), "repo")
+	input := writeAggregateInputIndex(t, repoRoot, ".", "src/App.tsx", "scip-typescript npm example 1.0.0 web/App#")
+	worktree := filepath.Join(t.TempDir(), "worktree")
+	outPath := filepath.Join(t.TempDir(), "rerooted.scip")
+	var stdout bytes.Buffer
+	var stderr bytes.Buffer
+
+	// WHEN
+	status := run([]string{"reroot", "--index", input, "--project-root", worktree, "--out", outPath}, &stdout, &stderr)
+
+	// THEN queries print the worktree root and otherwise match the input
+	if status != runtimecontract.StatusOK {
+		t.Fatalf("reroot status = %d, want %d; stderr = %q", status, runtimecontract.StatusOK, stderr.String())
+	}
+	if stdout.String() != "" || stderr.String() != "" {
+		t.Fatalf("stdout = %q stderr = %q, want both empty", stdout.String(), stderr.String())
+	}
+	inputHeader, inputLines := symbolsOneLine(t, input, "App")
+	outputHeader, outputLines := symbolsOneLine(t, outPath, "App")
+	if inputHeader != "# project_root=file://"+filepath.ToSlash(repoRoot) {
+		t.Fatalf("input header = %q, want repo root", inputHeader)
+	}
+	if outputHeader != "# project_root=file://"+filepath.ToSlash(worktree) {
+		t.Fatalf("rerooted header = %q, want worktree root", outputHeader)
+	}
+	if len(inputLines) == 0 || !slices.Equal(outputLines, inputLines) {
+		t.Fatalf("rerooted results = %q, want non-empty input results %q", outputLines, inputLines)
+	}
+}
+
+func TestRunRerootStatusMapping(t *testing.T) {
+	t.Parallel()
+
+	repoRoot := filepath.Join(t.TempDir(), "repo")
+	valid := writeAggregateInputIndex(t, repoRoot, ".", "main.ts", "scip-typescript npm example 1.0.0 a/Main#")
+	worktree := filepath.Join(t.TempDir(), "worktree")
+	tests := []struct {
+		name   string
+		args   []string
+		status runtimecontract.Status
+	}{
+		{
+			name:   "missing project root is usage",
+			args:   []string{"reroot", "--index", valid, "--out", filepath.Join(t.TempDir(), "out.scip")},
+			status: runtimecontract.StatusUsage,
+		},
+		{
+			name:   "relative project root is usage",
+			args:   []string{"reroot", "--index", valid, "--project-root", "worktree", "--out", filepath.Join(t.TempDir(), "out.scip")},
+			status: runtimecontract.StatusUsage,
+		},
+		{
+			name:   "invalid input is index load",
+			args:   []string{"reroot", "--index", writeSelectedIndexBytes(t, []byte("not scip")), "--project-root", worktree, "--out", filepath.Join(t.TempDir(), "out.scip")},
+			status: runtimecontract.StatusIndexLoad,
+		},
+		{
+			name:   "missing input is index load",
+			args:   []string{"reroot", "--index", filepath.Join(t.TempDir(), "absent.scip"), "--project-root", worktree, "--out", filepath.Join(t.TempDir(), "out.scip")},
+			status: runtimecontract.StatusIndexLoad,
+		},
+		{
+			name:   "output equal to input is validation",
+			args:   []string{"reroot", "--index", valid, "--project-root", worktree, "--out", valid},
+			status: runtimecontract.StatusValidation,
+		},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+
+			var stdout bytes.Buffer
+			var stderr bytes.Buffer
+
+			status := run(test.args, &stdout, &stderr)
+
+			if status != test.status {
+				t.Fatalf("run(%v) status = %d, want %d; stderr = %q", test.args, status, test.status, stderr.String())
+			}
+			if stdout.String() != "" {
+				t.Fatalf("stdout = %q, want empty", stdout.String())
+			}
+			if stderr.String() == "" {
+				t.Fatal("stderr is empty, want diagnostic")
+			}
+		})
+	}
+}
+
+func TestRunRerootRejectsOutputAliasedThroughSymlinkedDirectory(t *testing.T) {
+	t.Parallel()
+
+	// GIVEN --out names the input file through a symlinked directory
+	input := writeAggregateInputIndex(t, filepath.Join(t.TempDir(), "repo"), ".", "main.ts", "scip-typescript npm example 1.0.0 a/Main#")
+	original, err := os.ReadFile(input)
+	if err != nil {
+		t.Fatalf("os.ReadFile(%q) error = %v", input, err)
+	}
+	alias := filepath.Join(t.TempDir(), "alias")
+	if err := os.Symlink(filepath.Dir(input), alias); err != nil {
+		t.Fatalf("os.Symlink() error = %v", err)
+	}
+	var stdout bytes.Buffer
+	var stderr bytes.Buffer
+
+	// WHEN
+	status := run([]string{
+		"reroot", "--index", input, "--project-root", filepath.Join(t.TempDir(), "worktree"),
+		"--out", filepath.Join(alias, filepath.Base(input)),
+	}, &stdout, &stderr)
+
+	// THEN
+	if status != runtimecontract.StatusValidation {
+		t.Fatalf("reroot status = %d, want %d; stderr = %q", status, runtimecontract.StatusValidation, stderr.String())
+	}
+	assertSelectedIndexBytes(t, input, original)
+}
+
+func symbolsOneLine(t *testing.T, indexPath string, name string) (string, []string) {
+	t.Helper()
+
+	var stdout bytes.Buffer
+	var stderr bytes.Buffer
+	if status := run([]string{"symbols", "--index", indexPath, "--name", name, "--one-line"}, &stdout, &stderr); status != runtimecontract.StatusOK {
+		t.Fatalf("symbols status = %d, want %d; stderr = %q", status, runtimecontract.StatusOK, stderr.String())
+	}
+	lines := strings.Split(strings.TrimRight(stdout.String(), "\n"), "\n")
+	return lines[0], lines[1:]
 }
 
 func TestRunProjectRootMetadataForPathBearingOutputs(t *testing.T) {

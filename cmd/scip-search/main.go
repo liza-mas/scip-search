@@ -40,6 +40,9 @@ func runWithBuildIdentity(
 	if len(args) > 0 && args[0] == "aggregate-index" {
 		return runAggregateIndex(args[1:], stderr, buildIdentity)
 	}
+	if len(args) > 0 && args[0] == "reroot" {
+		return runReroot(args[1:], stderr)
+	}
 
 	cliRuntime := cli.NewProductionRuntimeWithBuildIdentity(map[string]cli.Handler{
 		"symbols":         symbolsHandler{},
@@ -62,16 +65,32 @@ func runAggregateIndex(args []string, stderr io.Writer, buildIdentity version.Bu
 		return runtimecontract.WriteDiagnostic(stderr, runtimecontract.UsageFailure(err.Error()))
 	}
 	if _, err := aggregate.Run(options, buildIdentity); err != nil {
-		var failure runtimecontract.Failure
-		if errors.As(err, &failure) && failure.Status() == runtimecontract.StatusIndexLoad {
-			return runtimecontract.WriteDiagnostic(stderr, runtimecontract.IndexLoadFailure(err.Error()))
-		}
-		if aggregate.IsValidationError(err) {
-			return runtimecontract.WriteDiagnostic(stderr, runtimecontract.ValidationFailure(err.Error()))
-		}
-		return runtimecontract.WriteDiagnostic(stderr, runtimecontract.UsageFailure(err.Error()))
+		return writeArtifactFailure(stderr, err)
 	}
 	return runtimecontract.StatusOK
+}
+
+func runReroot(args []string, stderr io.Writer) runtimecontract.Status {
+	options, err := aggregate.ParseRerootArgs(args)
+	if err != nil {
+		return runtimecontract.WriteDiagnostic(stderr, runtimecontract.UsageFailure(err.Error()))
+	}
+	if err := aggregate.Reroot(options); err != nil {
+		return writeArtifactFailure(stderr, err)
+	}
+	return runtimecontract.StatusOK
+}
+
+// writeArtifactFailure maps index-generation errors to the documented statuses.
+func writeArtifactFailure(stderr io.Writer, err error) runtimecontract.Status {
+	var failure runtimecontract.Failure
+	if errors.As(err, &failure) && failure.Status() == runtimecontract.StatusIndexLoad {
+		return runtimecontract.WriteDiagnostic(stderr, runtimecontract.IndexLoadFailure(err.Error()))
+	}
+	if aggregate.IsValidationError(err) {
+		return runtimecontract.WriteDiagnostic(stderr, runtimecontract.ValidationFailure(err.Error()))
+	}
+	return runtimecontract.WriteDiagnostic(stderr, runtimecontract.UsageFailure(err.Error()))
 }
 
 type symbolsHandler struct{}

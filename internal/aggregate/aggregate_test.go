@@ -294,6 +294,21 @@ func TestBuildRejectsInvalidAggregates(t *testing.T) {
 			},
 			want: "mixed indexer families",
 		},
+		{
+			name: "output aliases input through symlinked directory",
+			options: func(t *testing.T) Options {
+				first := writeIndex(t, singleDocumentIndex("", "main.ts", targetSymbol, ""))
+				second := writeIndex(t, singleDocumentIndex("", "other.ts", "scip-typescript npm example 1.0.0 src/Other#", ""))
+				alias := filepath.Join(t.TempDir(), "alias")
+				if err := os.Symlink(filepath.Dir(first), alias); err != nil {
+					t.Fatalf("symlink: %v", err)
+				}
+				options := aggregateOptions(repoRoot, first, second, "apps/a", "apps/b")
+				options.OutPath = filepath.Join(alias, filepath.Base(first))
+				return options
+			},
+			want: "--out must not resolve to the same path as an input --index",
+		},
 	}
 
 	for _, test := range tests {

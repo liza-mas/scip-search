@@ -354,16 +354,23 @@ func rejectOutputInputCollision(outPath string, pairs []Pair) error {
 	if err != nil {
 		return NewValidationError(fmt.Sprintf("normalize --out path: %v", err))
 	}
+	// Abs does not resolve symlinks, bind mounts, or hard links; compare files when both exist.
+	outInfo, outStatErr := os.Stat(outPath)
 	for _, pair := range pairs {
 		inputAbs, err := filepath.Abs(pair.IndexPath)
 		if err != nil {
 			return NewValidationError(fmt.Sprintf("normalize input index path %q: %v", pair.IndexPath, err))
 		}
-		if outAbs == inputAbs {
+		if outAbs == inputAbs || (outStatErr == nil && sameFile(outInfo, pair.IndexPath)) {
 			return NewValidationError("--out must not resolve to the same path as an input --index")
 		}
 	}
 	return nil
+}
+
+func sameFile(info os.FileInfo, path string) bool {
+	other, err := os.Stat(path)
+	return err == nil && os.SameFile(info, other)
 }
 
 func recordDefinitionLocation(locations map[string]definitionLocation, symbol string, inputIndex int, aggregatePath string) error {

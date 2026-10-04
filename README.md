@@ -151,6 +151,7 @@ scip-search callees --index <index-path> [--symbol <scip-symbol>]... [--name <na
 scip-search impact --index <index-path> [--symbol <scip-symbol>]... [--name <name>]... [--one-line|--json|--markdown]
 scip-search graph-export --index <index-path> [--symbol <scip-symbol>]... [--name <name>]... [--package-prefix <prefix>]... [-o <path>]
 scip-search aggregate-index --project-root <path-or-file-uri> --root <repo-relative-root> --index <input-scip-path> [--root <repo-relative-root> --index <input-scip-path>]... --out <output-scip-path>
+scip-search reroot --index <input-scip-path> --project-root <abs-path-or-file-uri> --out <output-scip-path>
 ```
 
 Examples:
@@ -170,6 +171,7 @@ scip-search callees --index /path/to/go.scip --name Handler
 scip-search impact --index /path/to/go.scip --name Handler --markdown
 scip-search graph-export --index /path/to/go.scip --package-prefix scip-search -o graph.json
 scip-search aggregate-index --project-root /repo --root apps/web --index apps/web/index.scip --root services/api --index services/api/index.scip --out typescript.scip
+scip-search reroot --index /repo/go.scip --project-root /repo/.worktrees/task-1 --out /repo/.worktrees/task-1/go.scip
 ```
 
 ### Runtime Contract
@@ -252,7 +254,22 @@ The aggregate output metadata uses the supplied aggregate `--project-root`, and 
 
 Aggregation preserves SCIP symbol strings exactly. Cross-root references are available only when multiple input indexes already use matching SCIP symbol identities. Local SCIP symbols such as `local 4` are document-scoped and may repeat across aggregate documents. Input documents whose cleaned aggregate path would escape `--project-root` are dropped because they cannot be resolved in the aggregate path space. Non-local definitions that repeat within one valid input index are preserved as emitted; non-local definitions that collide across different input indexes are rejected. Non-local external symbols are deduplicated by exact SCIP symbol string, keeping the first input record when metadata such as hover documentation differs. Local external symbols are preserved as emitted. `aggregate-index` does not run language indexers, discover roots, infer imports, rewrite symbols, or repair mismatched package identities.
 
-Malformed `aggregate-index` command lines exit `2`. Unreadable or invalid input SCIP files exit `3`. Aggregation validation failures after all inputs are readable SCIP data, such as duplicate output document paths, root-mapping mismatches, mixed indexer families, non-local definition symbol collisions across different input indexes (only definition-role occurrences count; `Document.Symbols` entries without one, such as the external-symbol hover info scip-python emits, do not), or an output path that resolves to an input path, exit `4` and leave any existing output file unchanged.
+Malformed `aggregate-index` command lines exit `2`. Unreadable or invalid input SCIP files exit `3`. Aggregation validation failures after all inputs are readable SCIP data, such as duplicate output document paths, root-mapping mismatches, mixed indexer families, non-local definition symbol collisions across different input indexes (only definition-role occurrences count; `Document.Symbols` entries without one, such as the external-symbol hover info scip-python emits, do not), or an output path that resolves to, or is the same file as (including through symlinks), an input path, exit `4` and leave any existing output file unchanged.
+
+### Re-rooting
+
+`reroot` is a pre-query artifact generation command. It copies one SCIP index and sets `metadata.project_root` to the file URI of `--project-root`. Documents, relative paths, symbols, occurrences, external symbols, and tool info are semantically unchanged, so query output resolves the same relative paths against the new root. Use it to give a checkout of the same tree, such as a git worktree, a copy of an existing index without re-running the indexer:
+
+```bash
+scip-search reroot \
+  --index /home/me/Workspace/the-repo/go.scip \
+  --project-root /home/me/Workspace/the-repo/.worktrees/task-1 \
+  --out /home/me/Workspace/the-repo/.worktrees/task-1/go.scip
+```
+
+`--project-root` accepts an absolute filesystem path or `file://` URI; it is not checked for existence. `reroot` writes `--out` atomically through a temporary file in the output directory followed by a rename, and reads `--index` through one open file, so either side can be replaced by rename concurrently without a torn read or write. The output is re-encoded, so it is semantically but not necessarily byte-identical to the input apart from the project root.
+
+Malformed `reroot` command lines, including a missing or relative `--project-root`, exit `2`. Unreadable or invalid input SCIP files exit `3`. An `--out` path that resolves to, or is the same file as (including through symlinks), the `--index` path exits `4`. Every failure leaves any existing output file unchanged.
 
 ### Language Support
 

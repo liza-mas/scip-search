@@ -38,6 +38,7 @@ Usage:
   scip-search impact --index <index-path> [--symbol <scip-symbol>]... [--name <name>]... [--one-line|--json|--markdown]
   scip-search graph-export --index <index-path> [--symbol <scip-symbol>]... [--name <name>]... [--package-prefix <prefix>]... [-o <path>]
   scip-search aggregate-index --project-root <path-or-file-uri> --root <repo-relative-root> --index <input-scip-path> [--root <repo-relative-root> --index <input-scip-path>]... --out <output-scip-path>
+  scip-search reroot --index <input-scip-path> --project-root <abs-path-or-file-uri> --out <output-scip-path>
 
 Commands:
   symbols          Find symbols by literal partial name.
@@ -50,6 +51,7 @@ Commands:
   impact           Show static review, dependency, and test hints for symbols.
   graph-export     Export the factual SCIP symbol graph as JSON.
   aggregate-index  Build one standard SCIP index from one or more same-language input indexes.
+  reroot           Copy a SCIP index with a different metadata project root.
 
 Output:
   --one-line     Grep-style text output; default for all query commands.
@@ -75,6 +77,7 @@ Notes:
   graph, callers, callees, and impact are static SCIP-derived hints, not complete runtime call graphs.
   graph-export emits JSON only, accepts optional symbol, name, and package-prefix filters, and can write to a file with -o.
   aggregate-index is a pre-query artifact generation step; query commands still read one caller-selected --index.
+  reroot changes only metadata.project_root; document paths stay relative, so outputs resolve against the new root.
   Reads an existing SCIP index; does not generate, update, or discover indexes.
 
 Exit codes:
@@ -82,7 +85,7 @@ Exit codes:
   1  unexpected runtime error
   2  usage error
   3  index loading error
-  4  aggregate validation error
+  4  validation error
 
 Examples:
   scip-search symbols --index go.scip --name Handler
@@ -90,6 +93,7 @@ Examples:
   scip-search graph --index go.scip --name Handler
   scip-search impact --index go.scip --name Handler --markdown
   scip-search aggregate-index --project-root /repo --root apps/web --index apps/web/index.scip --root services/api --index services/api/index.scip --out typescript.scip
+  scip-search reroot --index /repo/go.scip --project-root /repo/.worktrees/task-1 --out /repo/.worktrees/task-1/go.scip
 `
 
 // Loader is the boundary that later runtime stages use after command selection.
