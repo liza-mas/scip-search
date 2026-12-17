@@ -24,9 +24,10 @@ type Pair struct {
 }
 
 type Options struct {
-	ProjectRoot string
-	OutPath     string
-	Pairs       []Pair
+	ProjectRoot       string
+	OutPath           string
+	Pairs             []Pair
+	PreferNestedRoots bool
 }
 
 type Result struct {
@@ -97,6 +98,11 @@ func Build(options Options, buildIdentity version.BuildIdentity) (*scip.Index, R
 	documents := make([]*scip.Document, 0)
 	externalSymbols := make([]*scip.SymbolInformation, 0)
 	documentPositions := map[string]int{}
+	var documentInputs []int
+	ownership := nestedDocumentOwnership{
+		roots:  make([]string, len(options.Pairs)),
+		claims: map[string]map[string]int{},
+	}
 	mergedDocuments := map[*scip.Document]bool{}
 	definitionLocations := map[string]definitionLocation{}
 	externalBySymbol := map[string]struct{}{}
@@ -110,6 +116,7 @@ func Build(options Options, buildIdentity version.BuildIdentity) (*scip.Index, R
 		if err != nil {
 			return nil, Result{}, err
 		}
+		ownership.roots[inputIndex] = sourceRoot
 		loaded, err := loader.LoadIndex(pair.IndexPath)
 		if err != nil {
 			return nil, Result{}, err
@@ -132,7 +139,6 @@ func Build(options Options, buildIdentity version.BuildIdentity) (*scip.Index, R
 			return nil, Result{}, err
 		}
 
-		firstDocument := len(documents)
 		for _, document := range index.GetDocuments() {
 			aggregatePath, err := aggregateDocumentPath(sourceRoot, document.GetRelativePath())
 			if err != nil {
@@ -144,27 +150,36 @@ func Build(options Options, buildIdentity version.BuildIdentity) (*scip.Index, R
 				continue
 			}
 			if position, exists := documentPositions[aggregatePath]; exists {
-				if position < firstDocument {
-					return nil, Result{}, NewValidationError(fmt.Sprintf("duplicate aggregate document path %q", aggregatePath))
+				current := documents[position]
+				if currentInput := documentInputs[position]; currentInput != inputIndex {
+					if !options.PreferNestedRoots {
+						return nil, Result{}, duplicateDocumentPath(aggregatePath)
+					}
+					preferIncoming, err := ownership.preferIncoming(aggregatePath, currentInput, inputIndex)
+					if err != nil {
+						return nil, Result{}, err
+					}
+					if preferIncoming {
+						replacement := proto.Clone(document).(*scip.Document)
+						replacement.RelativePath = aggregatePath
+						documents[position] = replacement
+						documentInputs[position] = inputIndex
+						delete(mergedDocuments, current)
+					}
+					continue
 				}
-				first := documents[position]
-				first.Occurrences = append(first.Occurrences, document.GetOccurrences()...)
-				first.Symbols = append(first.Symbols, document.GetSymbols()...)
-				mergedDocuments[first] = true
+				current.Occurrences = append(current.Occurrences, document.GetOccurrences()...)
+				current.Symbols = append(current.Symbols, document.GetSymbols()...)
+				mergedDocuments[current] = true
 			} else {
 				documentCopy := proto.Clone(document).(*scip.Document)
 				documentCopy.RelativePath = aggregatePath
 				documentPositions[aggregatePath] = len(documents)
 				documents = append(documents, documentCopy)
+				documentInputs = append(documentInputs, inputIndex)
 			}
-			// Only definition occurrences prove ownership: scip-python also puts
-			// external-symbol hover info in Document.Symbols of the first
-			// referencing document, which would otherwise collide across inputs.
-			for _, occurrence := range document.GetOccurrences() {
-				if occurrence.GetSymbol() == "" || !isDefinition(occurrence) {
-					continue
-				}
-				if err := recordDefinitionLocation(definitionLocations, occurrence.GetSymbol(), inputIndex, aggregatePath); err != nil {
+			if !options.PreferNestedRoots {
+				if err := recordDocumentDefinitions(definitionLocations, document, inputIndex, aggregatePath); err != nil {
 					return nil, Result{}, err
 				}
 			}
@@ -185,12 +200,16 @@ func Build(options Options, buildIdentity version.BuildIdentity) (*scip.Index, R
 		}
 	}
 
-	for _, document := range documents {
-		if !mergedDocuments[document] {
-			continue
+	for position, document := range documents {
+		if mergedDocuments[document] {
+			if err := deduplicateDocument(document); err != nil {
+				return nil, Result{}, fmt.Errorf("deduplicate document %q: %w", document.GetRelativePath(), err)
+			}
 		}
-		if err := deduplicateDocument(document); err != nil {
-			return nil, Result{}, fmt.Errorf("deduplicate document %q: %w", document.GetRelativePath(), err)
+		if options.PreferNestedRoots {
+			if err := recordDocumentDefinitions(definitionLocations, document, documentInputs[position], document.GetRelativePath()); err != nil {
+				return nil, Result{}, err
+			}
 		}
 	}
 
@@ -423,6 +442,20 @@ func sameFile(info os.FileInfo, path string) bool {
 	return err == nil && os.SameFile(info, other)
 }
 
+func recordDocumentDefinitions(locations map[string]definitionLocation, document *scip.Document, inputIndex int, aggregatePath string) error {
+	// scip-python can put hover information for external symbols in a
+	// referencing document. Only definition occurrences prove ownership.
+	for _, occurrence := range document.GetOccurrences() {
+		if occurrence.GetSymbol() == "" || !isDefinition(occurrence) {
+			continue
+		}
+		if err := recordDefinitionLocation(locations, occurrence.GetSymbol(), inputIndex, aggregatePath); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 func recordDefinitionLocation(locations map[string]definitionLocation, symbol string, inputIndex int, aggregatePath string) error {
 	if symbol == "" {
 		return nil
@@ -431,8 +464,7 @@ func recordDefinitionLocation(locations map[string]definitionLocation, symbol st
 		return nil
 	}
 	if previous, exists := locations[symbol]; exists {
-		// Duplicate aggregate paths across inputs are rejected before this check, so
-		// cross-input/same-path definitions cannot silently merge here.
+		// Cross-input document ownership has already been resolved.
 		if previous.inputIndex != inputIndex && previous.aggregatePath != aggregatePath {
 			return NewValidationError(fmt.Sprintf("symbol collision for %q between %q and %q", symbol, previous.aggregatePath, aggregatePath))
 		}

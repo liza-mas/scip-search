@@ -31,6 +31,11 @@ func ParseArgs(args []string) (Options, error) {
 				return Options{}, NewValidationError("--out can only be provided once")
 			}
 			options.OutPath = value
+		case "--prefer-nested-roots":
+			if options.PreferNestedRoots {
+				return Options{}, NewValidationError("--prefer-nested-roots can only be provided once")
+			}
+			options.PreferNestedRoots = true
 		case "--root":
 			if expectIndex {
 				return Options{}, NewValidationError("--root must be followed by --index before another --root")
@@ -53,7 +58,7 @@ func ParseArgs(args []string) (Options, error) {
 			pendingRoot = ""
 			expectIndex = false
 		default:
-			return Options{}, NewValidationError(fmt.Sprintf("aggregate-index only accepts --project-root, --root, --index, and --out; got %s", arg))
+			return Options{}, NewValidationError(fmt.Sprintf("aggregate-index only accepts --project-root, --root, --index, --out, and --prefer-nested-roots; got %s", arg))
 		}
 	}
 	if expectIndex {

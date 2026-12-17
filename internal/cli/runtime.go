@@ -37,7 +37,7 @@ Usage:
   scip-search callees --index <index-path> [--symbol <scip-symbol>]... [--name <name>]... [--one-line|--json|--markdown]
   scip-search impact --index <index-path> [--symbol <scip-symbol>]... [--name <name>]... [--one-line|--json|--markdown]
   scip-search graph-export --index <index-path> [--symbol <scip-symbol>]... [--name <name>]... [--package-prefix <prefix>]... [-o <path>]
-  scip-search aggregate-index --project-root <path-or-file-uri> --root <repo-relative-root> --index <input-scip-path> [--root <repo-relative-root> --index <input-scip-path>]... --out <output-scip-path>
+  scip-search aggregate-index --project-root <path-or-file-uri> --root <repo-relative-root> --index <input-scip-path> [--root <repo-relative-root> --index <input-scip-path>]... [--prefer-nested-roots] --out <output-scip-path>
   scip-search reroot --index <input-scip-path> --project-root <abs-path-or-file-uri> --out <output-scip-path>
 
 Commands:

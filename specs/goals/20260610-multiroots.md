@@ -57,7 +57,7 @@ scip-search aggregate-index \
 
 `aggregate-index` is not a query command. It reads one or more caller-selected SCIP indexes and writes one aggregate SCIP protobuf index.
 
-`aggregate-index` uses the shared process status conventions where they fit: success exits `0`, malformed command-line shape exits `2`, and an unreadable or invalid input SCIP file exits `3`. Aggregation validation failures after all inputs are readable SCIP data, such as duplicate document paths across different input indexes, root-mapping mismatches, mixed languages, metadata incompatibility, non-local definition symbol collisions, or output path collisions, exit `4`.
+`aggregate-index` uses the shared process status conventions where they fit: success exits `0`, malformed command-line shape exits `2`, and an unreadable or invalid input SCIP file exits `3`. Aggregation validation failures after all inputs are readable SCIP data, such as unresolved duplicate document paths across different input indexes, root-mapping mismatches, mixed languages, metadata incompatibility, non-local definition symbol collisions, or output path collisions, exit `4`.
 
 ### Out of Scope
 
@@ -148,7 +148,9 @@ scip-search aggregate-index \
 
 ### Functional Requirements
 
-- FR-002-1: Aggregation MUST reject duplicate aggregate document paths across different input indexes.
+- FR-002-1: Aggregation MUST reject duplicate aggregate document paths across different input indexes by default.
+- FR-002-1a: With `--prefer-nested-roots`, when all inputs claiming a path have distinct, strictly nested roots and the path is inside the deepest root, the deepest input claiming the path MUST supply its document. The document MUST retain its first-seen position. That document also supplies the symbol and occurrence data used for definition collision validation.
+- FR-002-1b: A path emitted only by an ancestor MUST be retained even when a nested root covers its directory. Duplicate paths from equal or unrelated roots remain validation errors.
 - FR-002-2: Aggregation MUST drop input documents whose source-root mapping makes their output document path escape the aggregate project root.
 - FR-002-2a: Aggregation MUST reject an input whose `metadata.project_root` is a comparable `file://` URI and whose cleaned relative path from the aggregate project root does not equal the cleaned `--root` value, with a root-mapping diagnostic.
 - FR-002-3: Aggregation MUST reject mixed non-empty SCIP indexer families across all inputs.
@@ -169,6 +171,7 @@ scip-search aggregate-index \
 ### Acceptance Criteria
 
 - AC-002-1: Given two inputs both contain `src/main.ts` and both are mapped to the same source root, when aggregation runs, then it fails with a duplicate document path diagnostic.
+- AC-002-1a: Given parent and child inputs both emit the same path under the child root, when aggregation runs with `--prefer-nested-roots`, the child's document is emitted once in either input order. Files only emitted by the parent are also present.
 - AC-002-2: Given an input would produce `../outside.py` or an absolute aggregate-relative document path, when aggregation runs, then the aggregate output omits that document.
 - AC-002-3: Given two inputs define the same non-local SCIP symbol in different aggregate document paths, when aggregation runs, then it fails with a symbol collision diagnostic.
 - AC-002-3a: Given one valid input index already contains the same non-local definition symbol in different document paths, when aggregation normalizes that input into the aggregate path space, then it succeeds.

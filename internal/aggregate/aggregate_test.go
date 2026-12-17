@@ -291,6 +291,103 @@ func TestBuildPreservesRepeatedLocalExternalSymbols(t *testing.T) {
 	}
 }
 
+func TestBuildPrefersNestedDocumentsInEitherInputOrder(t *testing.T) {
+	t.Parallel()
+
+	const ancestorSymbol = "scip-python python parent 1.0.0 child.module/Shared#"
+	const nestedSymbol = "scip-python python child 1.0.0 module/Shared#"
+	const fallbackSymbol = "scip-python python parent 1.0.0 child.fallback/OnlyInParent#"
+	parent := indexWithTool("scip-python", "child/module.py", ancestorSymbol)
+	parent.Documents = append(parent.Documents, indexWithTool("scip-python", "child/fallback.py", fallbackSymbol).Documents[0])
+	child := indexWithTool("scip-python", "module.py", nestedSymbol)
+	// The ancestor's definition cannot collide once its document is displaced.
+	child.Documents = append(child.Documents, indexWithTool("scip-python", "alias.py", ancestorSymbol).Documents[0])
+	parentPair := Pair{Root: ".", IndexPath: writeIndex(t, parent)}
+	childPair := Pair{Root: "child", IndexPath: writeIndex(t, child)}
+
+	for _, test := range []struct {
+		name  string
+		pairs []Pair
+		paths []string
+	}{
+		{"ancestor first", []Pair{parentPair, childPair}, []string{"child/module.py", "child/fallback.py", "child/alias.py"}},
+		{"nested first", []Pair{childPair, parentPair}, []string{"child/module.py", "child/alias.py", "child/fallback.py"}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			index, _, err := Build(Options{
+				ProjectRoot: t.TempDir(), OutPath: filepath.Join(t.TempDir(), "aggregate.scip"),
+				Pairs: test.pairs, PreferNestedRoots: true,
+			}, version.BuildIdentity{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := documentPaths(index); !slices.Equal(got, test.paths) {
+				t.Fatalf("document paths = %v, want %v", got, test.paths)
+			}
+			wantSymbols := map[string]string{
+				"child/module.py": nestedSymbol, "child/fallback.py": fallbackSymbol, "child/alias.py": ancestorSymbol,
+			}
+			for _, document := range index.GetDocuments() {
+				if got := document.GetOccurrences(); len(got) != 1 || got[0].GetSymbol() != wantSymbols[document.GetRelativePath()] {
+					t.Fatalf("document %q occurrences = %v, want only the definition from its owner", document.GetRelativePath(), got)
+				}
+			}
+		})
+	}
+}
+
+func TestBuildRejectsCompetingRootsWithNestedOwnership(t *testing.T) {
+	t.Parallel()
+
+	input := writeIndex(t, indexWithTool("scip-python", "site/module.py", "scip-python python example 1.0.0 module/Shared#"))
+	nested := writeIndex(t, indexWithTool("scip-python", "module.py", "scip-python python site 1.0.0 module/Shared#"))
+	sibling := writeIndex(t, indexWithTool("scip-python", "../site/module.py", "scip-python python other 1.0.0 module/Shared#"))
+	conflict := writeIndex(t, indexWithTool("scip-python", "other.py", "scip-python python site 1.0.0 module/Shared#"))
+	outside := writeIndex(t, indexWithTool("scip-python", "../../site/module.py", "scip-python python nested 1.0.0 module/Shared#"))
+	for _, test := range []struct {
+		name         string
+		pairs        []Pair
+		preferNested bool
+		diagnostic   string
+	}{
+		{
+			name:         "same root behind deeper owner",
+			pairs:        []Pair{{Root: "site", IndexPath: nested}, {Root: ".", IndexPath: input}, {Root: ".", IndexPath: input}},
+			preferNested: true, diagnostic: "duplicate aggregate document path",
+		},
+		{
+			name:         "unrelated roots",
+			pairs:        []Pair{{Root: "site", IndexPath: nested}, {Root: "other", IndexPath: sibling}},
+			preferNested: true, diagnostic: "duplicate aggregate document path",
+		},
+		{
+			name:         "document outside the deeper root",
+			pairs:        []Pair{{Root: "site", IndexPath: nested}, {Root: "site/nested", IndexPath: outside}},
+			preferNested: true, diagnostic: "duplicate aggregate document path",
+		},
+		{
+			name:       "default mode rejects parent and child",
+			pairs:      []Pair{{Root: "site", IndexPath: nested}, {Root: ".", IndexPath: input}},
+			diagnostic: "duplicate aggregate document path",
+		},
+		{
+			name:         "retained definitions still collide",
+			pairs:        []Pair{{Root: "site", IndexPath: nested}, {Root: "other", IndexPath: conflict}},
+			preferNested: true, diagnostic: "symbol collision",
+		},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			_, _, err := Build(Options{
+				ProjectRoot: t.TempDir(), OutPath: filepath.Join(t.TempDir(), "aggregate.scip"),
+				Pairs: test.pairs, PreferNestedRoots: test.preferNested,
+			}, version.BuildIdentity{})
+			if !IsValidationError(err) || !strings.Contains(err.Error(), test.diagnostic) {
+				t.Fatalf("Build() error = %v, want validation error containing %q", err, test.diagnostic)
+			}
+		})
+	}
+}
+
 func TestBuildRejectsInvalidAggregates(t *testing.T) {
 	t.Parallel()
 
