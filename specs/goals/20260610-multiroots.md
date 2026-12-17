@@ -57,7 +57,7 @@ scip-search aggregate-index \
 
 `aggregate-index` is not a query command. It reads one or more caller-selected SCIP indexes and writes one aggregate SCIP protobuf index.
 
-`aggregate-index` uses the shared process status conventions where they fit: success exits `0`, malformed command-line shape exits `2`, and an unreadable or invalid input SCIP file exits `3`. Aggregation validation failures after all inputs are readable SCIP data, such as duplicate document paths, root-mapping mismatches, mixed languages, metadata incompatibility, non-local definition symbol collisions, or output path collisions, exit `4`.
+`aggregate-index` uses the shared process status conventions where they fit: success exits `0`, malformed command-line shape exits `2`, and an unreadable or invalid input SCIP file exits `3`. Aggregation validation failures after all inputs are readable SCIP data, such as duplicate document paths across different input indexes, root-mapping mismatches, mixed languages, metadata incompatibility, non-local definition symbol collisions, or output path collisions, exit `4`.
 
 ### Out of Scope
 
@@ -113,7 +113,8 @@ scip-search aggregate-index \
 - FR-001-3a: The aggregate MUST NOT preserve multiple path-resolution roots in document paths; it MUST convert every document path into the aggregate project-root-relative path space.
 - FR-001-3b: When the aggregate `--project-root` and an input `metadata.project_root` are comparable `file://` URIs, the cleaned `--root` mapping for that input MUST equal the cleaned relative path from the aggregate project root to the input project root.
 - FR-001-3c: When an input `metadata.project_root` is empty, non-file, or otherwise not comparable to the aggregate project root, `aggregate-index` MUST treat the explicit `--root` value as caller-provided mapping data.
-- FR-001-4: The aggregate MUST preserve document symbols, occurrences, relationships, ranges, language fields, and position encodings without semantic rewriting.
+- FR-001-4: The aggregate MUST preserve document symbols, occurrences, relationships, ranges, language fields, and position encodings without semantic rewriting, subject to the merge in FR-001-4a.
+- FR-001-4a: Documents within one input index that resolve to the same aggregate path MUST merge into one document. The aggregate MUST preserve first-seen document order and keep the first document's file-level metadata. The merged document MUST keep the first of each exact occurrence and the first symbol record for each exact SCIP symbol string, in encounter order.
 - FR-001-5: The aggregate MUST preserve SCIP symbol strings exactly as emitted by the input indexers.
 - FR-001-6: The aggregate MUST include external symbols from all inputs. Non-local external symbols MUST be deduplicated by exact SCIP symbol string, keeping the first input record when duplicate metadata differs. Local external symbols MUST be preserved as emitted.
 - FR-001-7: The aggregate SCIP index MUST NOT claim or encode per-input root provenance unless a future spec defines a structured standard-SCIP-compatible storage contract.
@@ -131,6 +132,7 @@ scip-search aggregate-index \
 - AC-001-1e: Given an input index has `metadata.project_root=file:///home/me/Workspace/the-repo/apps/web/src`, when aggregation is invoked with `--project-root /home/me/Workspace/the-repo --root apps/web`, then it fails with a root-mapping diagnostic.
 - AC-001-1f: Given `--project-root /home/me/Workspace/the-repo/`, when aggregation succeeds, then aggregate metadata and output metadata use `file:///home/me/Workspace/the-repo`.
 - AC-001-1g: Given `aggregate-index` is invoked with no completed input pairs, when invocation validation runs, then it fails before reading or writing any SCIP files.
+- AC-001-1h: Given one input contains two documents for the same path with overlapping occurrences and symbol records, when aggregation succeeds, then the path appears once in its first-seen position. The document contains all distinct occurrences and the first symbol record for each SCIP symbol string.
 - AC-001-2: Given the aggregate output is passed to `scip-search packages --index <output>`, when the command runs, then it loads through the existing SCIP loader rather than a custom aggregate reader.
 - AC-001-3: Given an input symbol string appears in an occurrence or relationship, when aggregation succeeds, then that symbol string is byte-for-byte unchanged in the output index.
 
@@ -146,7 +148,7 @@ scip-search aggregate-index \
 
 ### Functional Requirements
 
-- FR-002-1: Aggregation MUST reject duplicate aggregate document paths.
+- FR-002-1: Aggregation MUST reject duplicate aggregate document paths across different input indexes.
 - FR-002-2: Aggregation MUST drop input documents whose source-root mapping makes their output document path escape the aggregate project root.
 - FR-002-2a: Aggregation MUST reject an input whose `metadata.project_root` is a comparable `file://` URI and whose cleaned relative path from the aggregate project root does not equal the cleaned `--root` value, with a root-mapping diagnostic.
 - FR-002-3: Aggregation MUST reject mixed non-empty SCIP indexer families across all inputs.
@@ -158,7 +160,7 @@ scip-search aggregate-index \
 - FR-002-3f: The input SCIP indexer family is derived from non-empty `metadata.tool_info.name` values, normalized to the SCIP-producing indexer family such as `scip-typescript`, `scip-python`, or `scip-go`.
 - FR-002-3g: Mixed non-empty `Document.language` values within one indexer family MUST NOT be rejected solely for differing labels.
 - FR-002-4: Aggregation MUST reject duplicate non-local definition symbols that resolve to different aggregate document paths across different input indexes.
-- FR-002-4a: Aggregation MUST preserve duplicate non-local definition symbols that are already present within one valid input index.
+- FR-002-4a: Aggregation MUST preserve duplicate non-local definition symbols in different documents within one valid input index.
 - FR-002-5: Aggregation MUST NOT reject duplicate non-local external symbol records solely because metadata fields differ for the same SCIP symbol string.
 - FR-002-5a: Duplicate non-local external symbol records are deduplicated by exact SCIP symbol string. The first input record is kept deterministically.
 - FR-002-6: On failure, aggregation MUST leave no partial output at the requested output path.

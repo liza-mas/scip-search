@@ -96,7 +96,8 @@ func Build(options Options, buildIdentity version.BuildIdentity) (*scip.Index, R
 	loader := scipindex.NewLoader()
 	documents := make([]*scip.Document, 0)
 	externalSymbols := make([]*scip.SymbolInformation, 0)
-	documentPaths := map[string]struct{}{}
+	documentPositions := map[string]int{}
+	mergedDocuments := map[*scip.Document]bool{}
 	definitionLocations := map[string]definitionLocation{}
 	externalBySymbol := map[string]struct{}{}
 	droppedDocuments := make([]DroppedDocument, 0)
@@ -131,8 +132,8 @@ func Build(options Options, buildIdentity version.BuildIdentity) (*scip.Index, R
 			return nil, Result{}, err
 		}
 
+		firstDocument := len(documents)
 		for _, document := range index.GetDocuments() {
-			documentCopy := proto.Clone(document).(*scip.Document)
 			aggregatePath, err := aggregateDocumentPath(sourceRoot, document.GetRelativePath())
 			if err != nil {
 				droppedDocuments = append(droppedDocuments, DroppedDocument{
@@ -142,16 +143,24 @@ func Build(options Options, buildIdentity version.BuildIdentity) (*scip.Index, R
 				})
 				continue
 			}
-			if _, exists := documentPaths[aggregatePath]; exists {
-				return nil, Result{}, NewValidationError(fmt.Sprintf("duplicate aggregate document path %q", aggregatePath))
+			if position, exists := documentPositions[aggregatePath]; exists {
+				if position < firstDocument {
+					return nil, Result{}, NewValidationError(fmt.Sprintf("duplicate aggregate document path %q", aggregatePath))
+				}
+				first := documents[position]
+				first.Occurrences = append(first.Occurrences, document.GetOccurrences()...)
+				first.Symbols = append(first.Symbols, document.GetSymbols()...)
+				mergedDocuments[first] = true
+			} else {
+				documentCopy := proto.Clone(document).(*scip.Document)
+				documentCopy.RelativePath = aggregatePath
+				documentPositions[aggregatePath] = len(documents)
+				documents = append(documents, documentCopy)
 			}
-			documentPaths[aggregatePath] = struct{}{}
-			documentCopy.RelativePath = aggregatePath
-			documents = append(documents, documentCopy)
 			// Only definition occurrences prove ownership: scip-python also puts
 			// external-symbol hover info in Document.Symbols of the first
 			// referencing document, which would otherwise collide across inputs.
-			for _, occurrence := range documentCopy.GetOccurrences() {
+			for _, occurrence := range document.GetOccurrences() {
 				if occurrence.GetSymbol() == "" || !isDefinition(occurrence) {
 					continue
 				}
@@ -176,6 +185,15 @@ func Build(options Options, buildIdentity version.BuildIdentity) (*scip.Index, R
 		}
 	}
 
+	for _, document := range documents {
+		if !mergedDocuments[document] {
+			continue
+		}
+		if err := deduplicateDocument(document); err != nil {
+			return nil, Result{}, fmt.Errorf("deduplicate document %q: %w", document.GetRelativePath(), err)
+		}
+	}
+
 	return &scip.Index{
 			Metadata: &scip.Metadata{
 				Version:              protocolVersion,
@@ -193,6 +211,38 @@ func Build(options Options, buildIdentity version.BuildIdentity) (*scip.Index, R
 			DroppedDocuments:    droppedDocuments,
 			ExternalSymbolCount: len(externalSymbols),
 		}, nil
+}
+
+func deduplicateDocument(document *scip.Document) error {
+	marshal := proto.MarshalOptions{Deterministic: true}
+	seenOccurrences := make(map[string]bool, len(document.Occurrences))
+	occurrences := document.Occurrences[:0]
+	for _, occurrence := range document.Occurrences {
+		encoded, err := marshal.Marshal(occurrence)
+		if err != nil {
+			return err
+		}
+		key := string(encoded)
+		if !seenOccurrences[key] {
+			seenOccurrences[key] = true
+			occurrences = append(occurrences, occurrence)
+		}
+	}
+	clear(document.Occurrences[len(occurrences):])
+	document.Occurrences = occurrences
+
+	seenSymbols := make(map[string]bool, len(document.Symbols))
+	symbols := document.Symbols[:0]
+	for _, information := range document.Symbols {
+		symbol := information.GetSymbol()
+		if !seenSymbols[symbol] {
+			seenSymbols[symbol] = true
+			symbols = append(symbols, information)
+		}
+	}
+	clear(document.Symbols[len(symbols):])
+	document.Symbols = symbols
+	return nil
 }
 
 func normalizeProjectRoot(value string) (string, string, error) {
@@ -381,7 +431,7 @@ func recordDefinitionLocation(locations map[string]definitionLocation, symbol st
 		return nil
 	}
 	if previous, exists := locations[symbol]; exists {
-		// Duplicate aggregate paths are rejected before this check, so
+		// Duplicate aggregate paths across inputs are rejected before this check, so
 		// cross-input/same-path definitions cannot silently merge here.
 		if previous.inputIndex != inputIndex && previous.aggregatePath != aggregatePath {
 			return NewValidationError(fmt.Sprintf("symbol collision for %q between %q and %q", symbol, previous.aggregatePath, aggregatePath))

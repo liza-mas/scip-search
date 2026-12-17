@@ -94,6 +94,48 @@ func TestBuildRewritesSingleIndexIntoAggregateProjectRoot(t *testing.T) {
 	}
 }
 
+func TestBuildMergesRepeatedDocumentPathsWithinOneInput(t *testing.T) {
+	t.Parallel()
+
+	const otherSymbol = "scip-typescript npm example 1.0.0 src/Other#"
+	source := singleDocumentIndex("", "main.ts", targetSymbol, "")
+	first := source.Documents[0]
+	second := proto.Clone(first).(*scip.Document)
+	second.Symbols[0].DisplayName = "Later target"
+	sameRangeReference := proto.Clone(first.Occurrences[0]).(*scip.Occurrence)
+	sameRangeReference.SymbolRoles = int32(scip.SymbolRole_ReadAccess)
+	otherOccurrence := &scip.Occurrence{Symbol: otherSymbol, Range: []int32{3, 0, 5}}
+	otherInformation := &scip.SymbolInformation{Symbol: otherSymbol, DisplayName: "Other"}
+	second.Occurrences = append(second.Occurrences, sameRangeReference, otherOccurrence, otherOccurrence)
+	second.Symbols = append(second.Symbols, otherInformation)
+	source.Documents = []*scip.Document{{RelativePath: "z.ts"}, first, {RelativePath: "a.ts"}, second}
+
+	index, result, err := Build(Options{
+		ProjectRoot: t.TempDir(),
+		OutPath:     filepath.Join(t.TempDir(), "aggregate.scip"),
+		Pairs:       []Pair{{Root: "src", IndexPath: writeIndex(t, source)}},
+	}, version.BuildIdentity{})
+
+	if err != nil {
+		t.Fatalf("Build() error = %v", err)
+	}
+	if got, want := documentPaths(index), []string{"src/z.ts", "src/main.ts", "src/a.ts"}; !slices.Equal(got, want) {
+		t.Fatalf("document paths = %v, want %v", got, want)
+	}
+	if result.DocumentCount != 3 {
+		t.Fatalf("document count = %d, want 3", result.DocumentCount)
+	}
+	want := &scip.Document{
+		RelativePath: "src/main.ts",
+		Language:     "typescript",
+		Occurrences:  []*scip.Occurrence{first.Occurrences[0], sameRangeReference, otherOccurrence},
+		Symbols:      []*scip.SymbolInformation{first.Symbols[0], otherInformation},
+	}
+	if got := index.GetDocuments()[1]; !proto.Equal(got, want) {
+		t.Fatalf("merged document = %v, want %v", got, want)
+	}
+}
+
 func TestBuildAllowsRepeatedLocalSymbolsInDifferentDocuments(t *testing.T) {
 	t.Parallel()
 
